@@ -16,7 +16,7 @@ import (
 	"github.com/mirusu400/aram-networkd/internal/filelock"
 )
 
-// New opens the ranking and SMS databases for one virtual network.
+// New opens the ranking, SMS and KOIN databases for one virtual network.
 func New(database, defaultNumber string) (http.Handler, error) {
 	if filelock.Supported {
 		return NewShared(database, defaultNumber)
@@ -33,10 +33,14 @@ func New(database, defaultNumber string) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	return handler(profile, rankings, sms), nil
+	koin, err := openKOINStore(database + ".koin.json")
+	if err != nil {
+		return nil, err
+	}
+	return handler(profile, rankings, sms, koin), nil
 }
 
-func handler(profile networkd.Grant, rankings, sms http.Handler) http.Handler {
+func handler(profile networkd.Grant, rankings, sms, koin http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.EscapedPath() {
 		case "/v1/sms/send", "/v1/sms/peek", "/v1/sms/ack":
@@ -46,7 +50,11 @@ func handler(profile networkd.Grant, rankings, sms http.Handler) http.Handler {
 			serveCarrier(w, r)
 			return
 		case "/v1/socket":
-			serveSocket(w, r)
+			if r.Header.Get("X-Aram-Handset") != "" {
+				koin.ServeHTTP(w, r)
+			} else {
+				serveSocket(w, r, nil)
+			}
 			return
 		case "/v1/handset":
 		default:

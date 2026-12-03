@@ -2,6 +2,8 @@
 
 `aram-networkd` provides virtual handset identities, SMS mailboxes, game rankings and game socket services. ARAM desktop and Android run the service inside the emulator by default. On one computer, launch ARAM twice to share a network and find each number under **Tools → My Virtual Number**.
 
+In the app, open **Tools → Handset Profiles** before opening a game. Give the current handset a name to keep its number. On a later launch, choose the saved profile to receive messages sent while it was offline. An ordinary launch uses a temporary number and skips saved numbers. To start with an existing profile selected, set `ARAM_NETWORK_PROFILE` to its name. Explicit `ARAM_NETWORK_NUMBER` or `ARAM_NETWORK_SERVER` settings take precedence.
+
 For a standalone server shared over a LAN, run the following command and set `-listen` to the chosen host address. The loopback default serves clients on the same computer.
 
 ```sh
@@ -20,12 +22,14 @@ Set `ARAM_NETWORK_SERVER=http://127.0.0.1:17840` when launching the emulator. Gi
 | Rankings | Welusia and Priston Tale use their original game requests. A single daemon shares and persists the board across emulator sessions. |
 | Virtual SMS | Explicit send and receive actions exchange raw guest message bytes between two virtual numbers. The mailbox survives daemon restarts. |
 | Carrier messages | `POST /v1/carrier` returns the modeled LGT WIPI carrier response. |
-| Game sockets | `POST /v1/socket` handles modeled KTF GPANG authentication and purchase acknowledgments, DragonEyes and Snowboard exchanges. These purchases affect the emulated game. |
+| Game sockets | `POST /v1/socket` handles KTF GPANG authentication, virtual purchases, and the DragonEyes and Snowboard exchanges. KTF Demon Hunter keeps a separate KOIN balance for each virtual handset. |
 | Local content | Funter file responses use the handset's own files. The file contents stay in the emulator. |
 
 The root Go package provides the embedded LGT carrier backend. The `protocol` package owns game request parsing and responses. The `server` package hosts the HTTP daemon. The `client` package negotiates identities, exchanges requests, and routes explicitly mapped HTTP origins or TCP destinations to a replacement server. The `desktop` package reserves a local handset number and coordinates shared on-disk stores across native app processes.
 
 The emulator owns guest sockets, callback timing, replay and save states. Native apps use an embedded client transport that calls the handlers directly. See [the Raptor protocol notes](docs/protocol.md) for the guest ordinal map.
+
+KTF Demon Hunter starts each handset with 9,999 virtual KOIN. The seven catalog prices are 1, 2, 3, 5, 10, 20 and 29 KOIN. Wallets and checkout confirmations persist in `<ranking-db>.koin.json`. The game’s separate phone-bill payment option returns its usual virtual acknowledgement.
 
 ## Virtual SMS
 

@@ -16,7 +16,7 @@ const storeLockTimeout = 2 * time.Second
 
 // NewShared opens the virtual network for processes sharing the same local
 // database paths. Each store is read and updated under its own process lock.
-// Carrier, handset and socket requests require neither store.
+// Stateless carrier, handset and socket requests do not acquire store locks.
 func NewShared(database, defaultNumber string) (http.Handler, error) {
 	profile, err := networkd.NewGrant(defaultNumber)
 	if err != nil {
@@ -42,7 +42,11 @@ func NewShared(database, defaultNumber string) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	return handler(profile, rankings, sms), nil
+	koin, err := openSharedStore(ctx, database+".koin.json", openKOINStore)
+	if err != nil {
+		return nil, err
+	}
+	return handler(profile, rankings, sms, koin), nil
 }
 
 func openSharedStore[T http.Handler](ctx context.Context, path string, open func(string) (T, error)) (http.Handler, error) {

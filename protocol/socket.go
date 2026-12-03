@@ -84,7 +84,18 @@ func ExchangeSocket(host string, port uint16, priorConsumed uint64, selectedFile
 				if len(input) < 6 {
 					return result, nil
 				}
-				reply = gpangBillingReply(input)
+				op, partial, err := ParseKOIN(input)
+				if err != nil {
+					return SocketResult{}, err
+				}
+				if partial {
+					return result, nil
+				}
+				if op.Product != "" {
+					reply = op.Response(InitialKOIN)
+				} else {
+					reply = gpangBillingReply(input)
+				}
 			}
 		case "snowboard-data":
 			if len(input) < 4 {

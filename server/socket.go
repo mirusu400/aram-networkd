@@ -12,9 +12,9 @@ import (
 
 const maxSocketBytes = 8 << 20
 
-// /v1/socket transports complete legacy frames. Each call is stateless so a
-// host can safely retry delivery after an interrupted exchange or restore.
-func serveSocket(w http.ResponseWriter, r *http.Request) {
+// /v1/socket transports complete legacy frames. Wallet-aware clients identify
+// a virtual handset and supply an idempotent checkout ID for KOIN purchases.
+func serveSocket(w http.ResponseWriter, r *http.Request, wallet *koinStore) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
 		http.Error(w, "use POST", http.StatusMethodNotAllowed)
@@ -64,6 +64,20 @@ func serveSocket(w http.ResponseWriter, r *http.Request) {
 	if len(result.Response) == 0 {
 		http.Error(w, "unsupported socket command", http.StatusUnprocessableEntity)
 		return
+	}
+	if wallet != nil {
+		op, _, err := protocol.ParseKOIN(frame)
+		if kind != "gpang-billing" || err != nil || op.Product == "" {
+			http.Error(w, "invalid KOIN operation", http.StatusBadRequest)
+			return
+		}
+		reply, checkout, status := wallet.exchange(op, r.Header.Get("X-Aram-Handset"), r.Header.Get("X-Aram-Checkout"))
+		if status != http.StatusOK {
+			http.Error(w, "could not complete KOIN operation", status)
+			return
+		}
+		w.Header().Set("X-Aram-Checkout", checkout)
+		result.Response = reply
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/octet-stream")

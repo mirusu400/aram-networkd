@@ -27,6 +27,9 @@ type NetworkSession struct {
 	grant      networkd.Grant
 	exchange   protocol.RankingExchange
 	retryAfter time.Time
+
+	checkoutMu sync.Mutex
+	checkouts  map[string]string // most recent balance check for each of the seven GPANG KOIN products
 }
 
 func NewNetworkSession(server, number string) (*NetworkSession, error) {
@@ -147,6 +150,10 @@ func (s *NetworkSession) exchangeRequest(path string, query url.Values, payload 
 }
 
 func (s *NetworkSession) postRequest(path string, query url.Values, payload []byte) (*http.Response, error) {
+	return s.postWithHeaders(path, query, payload, nil)
+}
+
+func (s *NetworkSession) postWithHeaders(path string, query url.Values, payload []byte, headers http.Header) (*http.Response, error) {
 	base, err := serviceBaseURL(s.server)
 	if err != nil {
 		return nil, err
@@ -156,6 +163,9 @@ func (s *NetworkSession) postRequest(path string, query url.Values, payload []by
 	req, err := http.NewRequest(http.MethodPost, endpoint.String(), bytes.NewReader(payload))
 	if err != nil {
 		return nil, err
+	}
+	if headers != nil {
+		req.Header = headers
 	}
 	req.Header.Set("Content-Type", "application/octet-stream")
 	setRouteFetchPolicy(req)
@@ -175,7 +185,33 @@ func (s *NetworkSession) Socket(host string, port uint16, prior uint64, frame []
 		"port":   {strconv.FormatUint(uint64(port), 10)},
 		"offset": {strconv.FormatUint(prior, 10)},
 	}
-	resp, err := s.exchangeRequest("v1/socket", query, frame)
+	grant, _, ok := s.open()
+	if !ok {
+		return nil, fmt.Errorf("virtual handset is unavailable")
+	}
+	var headers http.Header
+	var op protocol.KOINRequest
+	if kind == "gpang-billing" && prior == 0 {
+		var err error
+		var partial bool
+		op, partial, err = protocol.ParseKOIN(frame)
+		if err != nil || partial {
+			return nil, fmt.Errorf("invalid or incomplete KOIN request")
+		}
+		if op.Product != "" {
+			// A checkout in the game starts with a balance check. Keep its ID
+			// through lost replies and repeated confirmations; checking again
+			// opens a new checkout even when buying the same product.
+			s.checkoutMu.Lock()
+			defer s.checkoutMu.Unlock()
+			headers = make(http.Header)
+			headers.Set("X-Aram-Handset", grant.SubscriberNumber())
+			if op.Purchase {
+				headers.Set("X-Aram-Checkout", s.checkouts[op.Product])
+			}
+		}
+	}
+	resp, err := s.postWithHeaders("v1/socket", query, frame, headers)
 	if err != nil {
 		return nil, err
 	}
@@ -190,6 +226,16 @@ func (s *NetworkSession) Socket(host string, port uint16, prior uint64, frame []
 	}
 	if len(reply) == 0 || uint64(len(reply)) > limitReply {
 		return nil, fmt.Errorf("invalid virtual socket response length %d", len(reply))
+	}
+	if op.Product != "" && !op.Purchase {
+		id := resp.Header.Get("X-Aram-Checkout")
+		if id != "" && !protocol.ValidRequestID(id) {
+			return nil, fmt.Errorf("invalid KOIN checkout ID")
+		}
+		if s.checkouts == nil {
+			s.checkouts = make(map[string]string)
+		}
+		s.checkouts[op.Product] = id
 	}
 	return reply, nil
 }
