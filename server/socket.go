@@ -1,0 +1,72 @@
+package server
+
+import (
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+
+	"github.com/mirusu400/aram-networkd/protocol"
+)
+
+const maxSocketBytes = 8 << 20
+
+// /v1/socket transports complete legacy frames. Each call is stateless so a
+// host can safely retry delivery after an interrupted exchange or restore.
+func serveSocket(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		http.Error(w, "use POST", http.StatusMethodNotAllowed)
+		return
+	}
+	if len(r.URL.RawQuery) > 256 {
+		http.Error(w, "socket query too long", http.StatusBadRequest)
+		return
+	}
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil || len(q) != 3 || len(q["host"]) != 1 || len(q["port"]) != 1 || len(q["offset"]) != 1 {
+		http.Error(w, "invalid socket destination or stream offset", http.StatusBadRequest)
+		return
+	}
+	host := q.Get("host")
+	port, portErr := strconv.ParseUint(q.Get("port"), 10, 16)
+	offset, offsetErr := strconv.ParseUint(q.Get("offset"), 10, 64)
+	if portErr != nil || port == 0 || offsetErr != nil {
+		http.Error(w, "invalid socket port or stream offset", http.StatusBadRequest)
+		return
+	}
+	kind := protocol.SocketEndpoint(host, uint16(port))
+	if kind == "" || kind == "funter" {
+		// The Funter service serves files mounted privately by the emulator.
+		http.Error(w, "unknown server-side socket service", http.StatusNotFound)
+		return
+	}
+	frame, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxSocketBytes))
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			http.Error(w, "socket request too large", http.StatusRequestEntityTooLarge)
+		} else {
+			http.Error(w, "could not read socket request", http.StatusBadRequest)
+		}
+		return
+	}
+	if len(frame) == 0 {
+		http.Error(w, "empty socket request", http.StatusBadRequest)
+		return
+	}
+	result, err := protocol.ExchangeSocket(host, uint16(port), offset, "", frame, nil, maxSocketBytes, maxSocketBytes)
+	if err != nil || result.Consumed != len(frame) {
+		http.Error(w, "invalid or incomplete socket request", http.StatusBadRequest)
+		return
+	}
+	if len(result.Response) == 0 {
+		http.Error(w, "unsupported socket command", http.StatusUnprocessableEntity)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Length", strconv.Itoa(len(result.Response)))
+	_, _ = w.Write(result.Response)
+}

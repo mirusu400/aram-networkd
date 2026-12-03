@@ -1,4 +1,4 @@
-package networkd
+package server
 
 import (
 	"bytes"

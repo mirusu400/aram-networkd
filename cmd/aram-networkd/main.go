@@ -5,11 +5,11 @@ import (
 	"log"
 	"os"
 
-	"github.com/mirusu400/aram-authd/networkd"
+	"github.com/mirusu400/aram-networkd/server"
 )
 
 func main() {
-	if err := networkd.Run(os.Args[1:]); err != nil {
+	if err := server.Run(os.Args[1:]); err != nil {
 		log.Fatal(err)
 	}
 }

@@ -1,6 +1,0 @@
-github.com/mirusu400/aram-core v0.0.0-20261202143830-0cf140786637 h1:hgiUxQnMOMuzv2f0N/YYFhfTIj7W1cIGy+qzdIzTwMo=
-github.com/mirusu400/aram-core v0.0.0-20261202143830-0cf140786637/go.mod h1:oSz1vKy1DZaZ/5eTI603CWr27vS+ghXArOnOpg/qeAk=
-golang.org/x/image v0.31.0 h1:mLChjE2MV6g1S7oqbXC0/UcKijjm5fnJLUYKIYrLESA=
-golang.org/x/image v0.31.0/go.mod h1:R9ec5Lcp96v9FTF+ajwaH3uGxPH4fKfHHAVbUILxghA=
-golang.org/x/text v0.29.0 h1:1neNs90w9YzJ9BocxfsQNHKuAT4pkghyXc4nhZ6sJvk=
-golang.org/x/text v0.29.0/go.mod h1:7MhJOA9CD2qZyOKYazxdYMF85OwPdEr9jTtBpO7ydH4=

@@ -1,0 +1,179 @@
+package client
+
+import (
+	"bytes"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/mirusu400/aram-networkd"
+	"github.com/mirusu400/aram-networkd/protocol"
+)
+
+// NetworkSession opens a virtual handset on first use. Its identity is fixed
+// for this factory, so carrier polls and rewinds don't repeatedly contact the host.
+type NetworkSession struct {
+	server     string
+	handsetURL string
+	client     *http.Client
+
+	mu         sync.Mutex
+	grant      networkd.Grant
+	exchange   protocol.RankingExchange
+	retryAfter time.Time
+}
+
+func NewNetworkSession(server, number string) (*NetworkSession, error) {
+	base, err := serviceBaseURL(server)
+	if err != nil {
+		return nil, err
+	}
+	endpoint := base.JoinPath("v1", "handset")
+	if number != "" {
+		if _, err := networkd.NewGrant(number); err != nil {
+			return nil, err
+		}
+		endpoint.RawQuery = url.Values{"number": {number}}.Encode()
+	}
+	return &NetworkSession{
+		server: server, handsetURL: endpoint.String(),
+		client: &http.Client{
+			Timeout:       3 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+	}, nil
+}
+
+func (s *NetworkSession) open() (networkd.Grant, protocol.RankingExchange, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.exchange != nil {
+		return s.grant, s.exchange, true
+	}
+	if time.Now().Before(s.retryAfter) {
+		return networkd.Grant{}, nil, false
+	}
+	grant, err := s.fetchHandset()
+	if err == nil {
+		s.exchange, err = NewRankingExchange(s.server, grant.SubscriberNumber())
+	}
+	if err != nil {
+		s.retryAfter = time.Now().Add(time.Second)
+		return networkd.Grant{}, nil, false
+	}
+	s.grant = grant
+	return grant, s.exchange, true
+}
+
+func (s *NetworkSession) fetchHandset() (networkd.Grant, error) {
+	req, err := http.NewRequest(http.MethodGet, s.handsetURL, nil)
+	if err != nil {
+		return networkd.Grant{}, err
+	}
+	setRouteFetchPolicy(req)
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return networkd.Grant{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return networkd.Grant{}, fmt.Errorf("virtual handset returned HTTP %d", resp.StatusCode)
+	}
+	number, err := io.ReadAll(io.LimitReader(resp.Body, 13))
+	if err != nil {
+		return networkd.Grant{}, err
+	}
+	return networkd.NewGrant(string(number))
+}
+
+func (s *NetworkSession) Handle(call networkd.Call, memory networkd.Memory) (uint32, bool) {
+	if !call.IsCarrierRequest() {
+		return 0, false
+	}
+	grant, _, ok := s.open()
+	if !ok {
+		return ^uint32(0), true
+	}
+	return grant.Handle(call, memory)
+}
+
+func (s *NetworkSession) Complete(call networkd.Call) *networkd.Completion {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.exchange == nil {
+		return nil
+	}
+	return s.grant.Complete(call)
+}
+
+func (s *NetworkSession) Ranking(method, rawURL string, body []byte) (int32, []byte) {
+	if !protocol.IsLocalHTTPURL(rawURL) {
+		return http.StatusNotFound, nil
+	}
+	_, exchange, ok := s.open()
+	if !ok {
+		return http.StatusServiceUnavailable, nil
+	}
+	return exchange(method, rawURL, body)
+}
+
+// exchangeRequest sends a bounded caller-owned payload to the configured
+// virtual network after verifying the handset profile. Callers close the body.
+func (s *NetworkSession) exchangeRequest(path string, query url.Values, payload []byte) (*http.Response, error) {
+	if _, _, ok := s.open(); !ok {
+		return nil, fmt.Errorf("virtual handset is unavailable")
+	}
+	return s.postRequest(path, query, payload)
+}
+
+func (s *NetworkSession) postRequest(path string, query url.Values, payload []byte) (*http.Response, error) {
+	base, err := serviceBaseURL(s.server)
+	if err != nil {
+		return nil, err
+	}
+	endpoint := base.JoinPath(path)
+	endpoint.RawQuery = query.Encode()
+	req, err := http.NewRequest(http.MethodPost, endpoint.String(), bytes.NewReader(payload))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/octet-stream")
+	setRouteFetchPolicy(req)
+	return s.client.Do(req)
+}
+
+// Socket sends a complete request to a modeled game service on the configured
+// networkd. The legacy address selects a protocol and is never dialed.
+func (s *NetworkSession) Socket(host string, port uint16, prior uint64, frame []byte, maxReply uint64) ([]byte, error) {
+	const limit = 8 << 20
+	kind := protocol.SocketEndpoint(host, port)
+	if kind == "" || kind == "funter" || len(frame) == 0 || len(frame) > limit {
+		return nil, fmt.Errorf("unsupported virtual socket request")
+	}
+	query := url.Values{
+		"host":   {host},
+		"port":   {strconv.FormatUint(uint64(port), 10)},
+		"offset": {strconv.FormatUint(prior, 10)},
+	}
+	resp, err := s.exchangeRequest("v1/socket", query, frame)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("virtual socket returned HTTP %d", resp.StatusCode)
+	}
+	limitReply := min(uint64(limit), maxReply)
+	reply, err := io.ReadAll(io.LimitReader(resp.Body, int64(limitReply)+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(reply) == 0 || uint64(len(reply)) > limitReply {
+		return nil, fmt.Errorf("invalid virtual socket response length %d", len(reply))
+	}
+	return reply, nil
+}

@@ -1,5 +1,5 @@
-// Package networkd serves ARAM's virtual handset and shared game rankings.
-package networkd
+// Package server hosts ARAM's virtual handset network.
+package server
 
 import (
 	"errors"
@@ -12,12 +12,12 @@ import (
 	"net/url"
 	"time"
 
-	authd "github.com/mirusu400/aram-authd"
+	"github.com/mirusu400/aram-networkd"
 )
 
-// New opens the ranking database and creates a handler for one virtual network.
+// New opens the ranking and SMS databases for one virtual network.
 func New(database, defaultNumber string) (http.Handler, error) {
-	profile, err := authd.NewGrant(defaultNumber)
+	profile, err := networkd.NewGrant(defaultNumber)
 	if err != nil {
 		return nil, err
 	}
@@ -25,8 +25,23 @@ func New(database, defaultNumber string) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
+	sms, err := openSMSStore(database + ".sms.json")
+	if err != nil {
+		return nil, err
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.EscapedPath() != "/v1/handset" {
+		switch r.URL.EscapedPath() {
+		case "/v1/sms/send", "/v1/sms/peek", "/v1/sms/ack":
+			sms.ServeHTTP(w, r)
+			return
+		case "/v1/carrier":
+			serveCarrier(w, r)
+			return
+		case "/v1/socket":
+			serveSocket(w, r)
+			return
+		case "/v1/handset":
+		default:
 			rankings.ServeHTTP(w, r)
 			return
 		}
@@ -46,7 +61,7 @@ func New(database, defaultNumber string) (http.Handler, error) {
 		}
 		handset := profile
 		if query.Has("number") {
-			handset, err = authd.NewGrant(query.Get("number"))
+			handset, err = networkd.NewGrant(query.Get("number"))
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
@@ -63,7 +78,7 @@ func Run(args []string) error {
 	flags := flag.NewFlagSet("aram-networkd", flag.ContinueOnError)
 	listen := flags.String("listen", "127.0.0.1:17840", "virtual network listen address")
 	db := flags.String("db", "aram-rankings.json", "ranking database file")
-	number := flags.String("number", authd.DefaultSubscriberNumber, "default virtual handset number")
+	number := flags.String("number", networkd.DefaultSubscriberNumber, "default virtual handset number")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil

@@ -1,42 +1,23 @@
-// Package authd emulates the LGT carrier DRM / server-authentication handshake
+// Package networkd emulates the LGT carrier DRM / server-authentication handshake
 // that LGT WIPI-C (raptor) games poll for before they will start.
 //
 // aram-core routes the raptor network ordinals (106/238 and any related
 // connect/send/recv) to a NetBackend. The default is a no-op that preserves
 // today's behavior; aram-emu injects a real backend from this package.
-package authd
+package networkd
 
 import (
 	"errors"
 	"strings"
+
+	"github.com/mirusu400/aram-networkd/protocol"
 )
 
-// Memory is the guest-memory view a backend uses to read the game's requests
-// and populate the session state the game reads back. All addresses are guest
-// addresses; errors mirror the underlying CPU backend.
-type Memory interface {
-	ReadU8(addr uint32) (uint8, error)
-	WriteU8(addr uint32, value uint8) error
-	ReadU32(addr uint32) (uint32, error)
-	WriteU32(addr uint32, value uint32) error
-	ReadBytes(addr uint32, n int) ([]byte, error)
-	WriteBytes(addr uint32, data []byte) error
-}
-
-// Call is one raptor network-ordinal invocation. Args holds r0..r2 as the guest
-// passed them.
-type Call struct {
-	Ordinal uint32
-	Args    [3]uint32
-}
-
-// NetBackend models the LGT carrier network/DRM service. aram-core calls Handle
-// for each routed ordinal. A backend may read/write guest session memory via
-// mem and returns the guest-visible result (r0). handled=false means the
-// backend declines the ordinal and the runtime should apply its default.
-type NetBackend interface {
-	Handle(call Call, mem Memory) (result uint32, handled bool)
-}
+type Memory = protocol.Memory
+type Call = protocol.Call
+type Completion = protocol.Completion
+type CompletionSource = protocol.CompletionSource
+type NetBackend = protocol.NetBackend
 
 // Nop is the default backend: it declines every ordinal, preserving the
 // runtime's existing (unimplemented) behavior.
@@ -44,31 +25,11 @@ type Nop struct{}
 
 func (Nop) Handle(Call, Memory) (uint32, bool) { return 0, false }
 
-// Completion is the asynchronous carrier response a backend asks the runtime to
-// deliver to the title after a network ordinal. A real handset receives the
-// DRM/server handshake result out of band; a raptor title blocks on
-// "접속중"/"서버 접속중" until it arrives. The runtime posts it as a clet event
-// HandleEvent(Event, Arg1, buffer) with Response written to the buffer, after
-// DelayFrames so the title has settled into its wait state.
-type Completion struct {
-	Event       uint32
-	Arg1        uint32
-	Response    []byte
-	DelayFrames int
-}
-
-// CompletionSource is an optional NetBackend capability: after the runtime
-// routes a handled network ordinal, it asks for an asynchronous completion to
-// deliver, or nil for none.
-type CompletionSource interface {
-	Complete(call Call) *Completion
-}
-
 const (
 	// The LGT carrier DRM/auth handshake a raptor Clet drives through these
 	// ordinals; the runtime routes them here.
-	lgtAuthConnectOrdinal = uint32(106)
-	lgtAuthStatusOrdinal  = uint32(238)
+	lgtAuthConnectOrdinal = protocol.RaptorConnectOrdinal
+	lgtAuthStatusOrdinal  = protocol.RaptorStatusOrdinal
 
 	// lgtCarrierResponseEvent is the CletHandleEvent type LGT delivers the
 	// server response on. 하이브리드 releases its "서버 접속중" wait when it
@@ -99,11 +60,6 @@ const (
 // live carrier (the "인증 우회" cheat). It handles only the auth ordinals so
 // unrelated network traffic still falls through to the runtime default.
 type Grant struct{ number string }
-
-// IsCarrierRequest reports whether the LGT backend handles this call.
-func (call Call) IsCarrierRequest() bool {
-	return call.Ordinal == lgtAuthConnectOrdinal || call.Ordinal == lgtAuthStatusOrdinal
-}
 
 // NewGrant configures the simulated handset's subscriber number.
 func NewGrant(number string) (Grant, error) {

@@ -1,4 +1,4 @@
-package authd
+package networkd
 
 import "testing"
 

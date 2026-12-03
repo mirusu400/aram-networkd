@@ -1,6 +1,6 @@
 # ARAM Networkd
 
-`aram-networkd` runs a virtual handset service and the shared Welusia and Priston Tale leaderboards on one HTTP listener. Start it from this repository with Go installed.
+`aram-networkd` hosts virtual handset identities, SMS mailboxes, game rankings, and game socket services on one HTTP listener. Start it from this repository with Go installed.
 
 ```sh
 go run ./cmd/aram-networkd -listen 127.0.0.1:17840 -db aram-rankings.json
@@ -10,44 +10,30 @@ Set `ARAM_NETWORK_SERVER=http://127.0.0.1:17840` when launching the emulator. Gi
 
 `GET /v1/handset` returns the virtual subscriber number as plain text. One optional `number` query parameter selects a client number. The emulator uses the negotiated number for its LGT handset and shared rankings. The original ranking API remains under `/v1/<game-host>/<game-path>`.
 
-## Embedded LGT carrier
+## Virtual services
 
-The root Go package emulates the **LGT carrier DRM / server-authentication protocol**
-that many 엔소니-published LGT WIPI-C (raptor) games require before they will
-start.
+| Service | Game-facing behavior |
+| --- | --- |
+| Handset identity | The emulator negotiates a virtual phone number with the daemon and delivers LGT Raptor callbacks on the guest frame clock. |
+| Rankings | Welusia and Priston Tale use their original game requests. A single daemon shares and persists the board across emulator sessions. |
+| Virtual SMS | Explicit send and receive actions exchange raw guest message bytes between two virtual numbers. The mailbox survives daemon restarts. |
+| Carrier messages | `POST /v1/carrier` returns the modeled LGT WIPI carrier response. |
+| Game sockets | `POST /v1/socket` handles modeled KTF GPANG authentication and purchase acknowledgments, DragonEyes and Snowboard exchanges. These purchases affect the emulated game. |
+| Local content | Funter file responses use the handset's own files. The file contents stay in the emulator. |
 
-Titles like `제노니아1`, `하이브리드`, and others show
+The root Go package provides the embedded LGT carrier backend. The `protocol` package owns game request parsing and responses. The `server` package hosts the HTTP daemon. The `client` package negotiates identities, exchanges requests, and routes explicitly mapped HTTP origins or TCP destinations to a replacement server. Each package can be built from this checkout with the Go standard library.
 
+The emulator owns guest sockets, callback timing, replay and save states. Without a configured server it can call the same protocol handlers in process. See [the Raptor protocol notes](docs/protocol.md) for the guest ordinal map.
+
+## Virtual SMS
+
+Use a different `ARAM_NETWORK_NUMBER` for each handset. The client posts to `/v1/sms/send`, `/v1/sms/peek`, and `/v1/sms/ack`. A send includes a unique 32-character lowercase hexadecimal ID, the destination number, and 1 to 255 raw body bytes. Peek returns the oldest waiting message for that number. The recipient acknowledges it after storing it in its emulated inbox.
+
+The daemon saves mailboxes next to the ranking database in `<db>.sms.json`. It holds up to 64 pending messages per number and 1,024 in total. Retries with the same ID and contents are idempotent while pending and across the most recent 16,384 acknowledgments. Use one server process per database path. Virtual numbers identify routing destinations. Anyone with access to the listener can select a number.
+
+## Development
+
+```sh
+go test ./...
+go vet ./...
 ```
-이용안내  →  게임 실행을 위한 인증을 시작합니다  →  서버 접속중...
-```
-
-and then poll the LGT network/event API (ordinals **106 / 238**) waiting for an
-"authorized" response from a carrier server that has been offline for ~15 years.
-With no server, the games hang forever at `서버 접속중`.
-
-`aram-authd` delivers the guest's carrier events in-process. With Networkd enabled, the emulator opens its handset profile over HTTP on first use and caches the identity. The game receives carrier callbacks on its emulated frame clock.
-
-## Where it fits
-
-```
-aram-frontend  <-  aram-emu  ->  aram-core        (existing dependency direction)
-                      |
-                      +------->  aram-authd        (injected as the raptor NetBackend)
-```
-
-- **aram-core** defines a `NetBackend` interface and routes the raptor network
-  ordinals (106/238, plus any related connect/send/recv) to it. The default
-  backend is a no-op, preserving today's behavior.
-- **aram-authd** implements `NetBackend` with the LGT DRM handshake.
-- **aram-emu** (the composition root) injects `aram-authd` into the machine, so
-  `aram-core` keeps no hard dependency on it and stays Android/arm64 pure-Go.
-
-## Status
-
-Reverse-engineering the protocol. See [`docs/protocol.md`](docs/protocol.md) for
-the current map. The development loop uses the running game as an oracle:
-bridge 106/238 → observe the guest's requests → craft a response → watch the
-auth state machine advance past `-300` → iterate.
-
-Unblocks: aram-core issues #52 (하이브리드), #49 (제노니아1 sound), #36 (제노니아 auth).

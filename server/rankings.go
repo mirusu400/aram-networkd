@@ -1,4 +1,4 @@
-package networkd
+package server
 
 import (
 	"encoding/json"
@@ -14,7 +14,7 @@ import (
 	"strings"
 	"sync"
 
-	shared "github.com/mirusu400/aram-core/runtime"
+	shared "github.com/mirusu400/aram-networkd/protocol"
 )
 
 const (
@@ -116,18 +116,22 @@ func (s *rankingServer) exchange(method, rawURL string, payload []byte) ([]byte,
 }
 
 func (s *rankingServer) persist(next []shared.RankingEntry) error {
-	f, err := os.CreateTemp(filepath.Dir(s.path), ".aram-rankings-*.json")
+	return writeDatabase(s.path, ".aram-rankings-*.json", next)
+}
+
+func writeDatabase(path, pattern string, value any) error {
+	f, err := os.CreateTemp(filepath.Dir(path), pattern)
 	if err != nil {
 		return err
 	}
 	defer os.Remove(f.Name())
-	if err = json.NewEncoder(f).Encode(next); err == nil {
+	if err = json.NewEncoder(f).Encode(value); err == nil {
 		err = f.Sync()
 	}
 	if err = errors.Join(err, f.Close()); err != nil {
 		return err
 	}
-	return installDatabase(f.Name(), s.path)
+	return installDatabase(f.Name(), path)
 }
 
 // Keep the previous database recoverable during replacement, including on
