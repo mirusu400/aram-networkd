@@ -6,6 +6,11 @@
 // today's behavior; aram-emu injects a real backend from this package.
 package authd
 
+import (
+	"errors"
+	"strings"
+)
+
 // Memory is the guest-memory view a backend uses to read the game's requests
 // and populate the session state the game reads back. All addresses are guest
 // addresses; errors mirror the underlying CPU backend.
@@ -84,10 +89,8 @@ const (
 	// treats the DRM step as failed and re-prompts.
 	lgtAuthResultCode = uint32(0x5001)
 
-	// offlineSubscriberIdentity is the deterministic test handset number exposed
-	// to titles that ask the carrier service to populate an identity buffer.
-	// Keep the trailing NUL: the guest consumes this as a C string.
-	offlineSubscriberIdentity = "01012341234\x00"
+	// DefaultSubscriberNumber is the offline test handset's virtual number.
+	DefaultSubscriberNumber = "01012341234"
 )
 
 // Grant is a NetBackend that emulates a successful LGT carrier DRM/auth
@@ -95,27 +98,47 @@ const (
 // response, so titles that gate startup on the carrier server run without a
 // live carrier (the "인증 우회" cheat). It handles only the auth ordinals so
 // unrelated network traffic still falls through to the runtime default.
-type Grant struct{}
+type Grant struct{ number string }
+
+// IsCarrierRequest reports whether the LGT backend handles this call.
+func (call Call) IsCarrierRequest() bool {
+	return call.Ordinal == lgtAuthConnectOrdinal || call.Ordinal == lgtAuthStatusOrdinal
+}
+
+// NewGrant configures the simulated handset's subscriber number.
+func NewGrant(number string) (Grant, error) {
+	if len(number) == 0 || len(number) > 12 || strings.Trim(number, "0123456789") != "" {
+		return Grant{}, errors.New("virtual handset number must contain 1 to 12 digits")
+	}
+	return Grant{number: number}, nil
+}
+
+func (g Grant) SubscriberNumber() string {
+	if g.number == "" {
+		return DefaultSubscriberNumber
+	}
+	return g.number
+}
 
 func isSubscriberIdentityCall(call Call) bool {
 	return call.Ordinal == lgtAuthConnectOrdinal &&
 		call.Args[0] != 0 && call.Args[1] == 0 && call.Args[2] != 0
 }
 
-func (Grant) Handle(call Call, mem Memory) (uint32, bool) {
+func (g Grant) Handle(call Call, mem Memory) (uint32, bool) {
 	if isSubscriberIdentityCall(call) {
-		if call.Args[2] < uint32(len(offlineSubscriberIdentity)) {
+		value := g.SubscriberNumber() + "\x00"
+		if call.Args[2] < uint32(len(value)) {
 			return ^uint32(0), true
 		}
 		if err := mem.WriteBytes(
-			call.Args[0], []byte(offlineSubscriberIdentity),
+			call.Args[0], []byte(value),
 		); err != nil {
 			return ^uint32(0), true
 		}
 		return 0, true
 	}
-	switch call.Ordinal {
-	case lgtAuthConnectOrdinal, lgtAuthStatusOrdinal:
+	if call.IsCarrierRequest() {
 		return 0, true
 	}
 	return 0, false

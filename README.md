@@ -1,6 +1,18 @@
-# aram-authd
+# ARAM Networkd
 
-Pure-Go emulator for the **LGT carrier DRM / server-authentication protocol**
+`aram-networkd` runs a virtual handset service and the shared Welusia and Priston Tale leaderboards on one HTTP listener. Start it from this repository with Go installed.
+
+```sh
+go run ./cmd/aram-networkd -listen 127.0.0.1:17840 -db aram-rankings.json
+```
+
+Set `ARAM_NETWORK_SERVER=http://127.0.0.1:17840` when launching the emulator. Give each player a different `ARAM_NETWORK_NUMBER` of 1–12 digits. A client that omits the number receives the server's default, configurable with `-number`. The server opens databases previously written by `aram-rankd`.
+
+`GET /v1/handset` returns the virtual subscriber number as plain text. One optional `number` query parameter selects a client number. The emulator uses the negotiated number for its LGT handset and shared rankings. The original ranking API remains under `/v1/<game-host>/<game-path>`.
+
+## Embedded LGT carrier
+
+The root Go package emulates the **LGT carrier DRM / server-authentication protocol**
 that many 엔소니-published LGT WIPI-C (raptor) games require before they will
 start.
 
@@ -14,9 +26,7 @@ and then poll the LGT network/event API (ordinals **106 / 238**) waiting for an
 "authorized" response from a carrier server that has been offline for ~15 years.
 With no server, the games hang forever at `서버 접속중`.
 
-`aram-authd` synthesizes the server side of that handshake in-process so the
-games authenticate locally and reach gameplay. It is a **pure-Go library**
-that runs fully in-process, so `aram-test` replay stays deterministic.
+`aram-authd` delivers the guest's carrier events in-process. With Networkd enabled, the emulator opens its handset profile over HTTP on first use and caches the identity. The game receives carrier callbacks on its emulated frame clock.
 
 ## Where it fits
 
