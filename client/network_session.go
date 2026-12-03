@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/mirusu400/aram-networkd"
@@ -20,6 +21,7 @@ type NetworkSession struct {
 	server     string
 	handsetURL string
 	client     *http.Client
+	number     atomic.Value // last known subscriber number (string)
 
 	mu         sync.Mutex
 	grant      networkd.Grant
@@ -39,13 +41,26 @@ func NewNetworkSession(server, number string) (*NetworkSession, error) {
 		}
 		endpoint.RawQuery = url.Values{"number": {number}}.Encode()
 	}
-	return &NetworkSession{
+	session := &NetworkSession{
 		server: server, handsetURL: endpoint.String(),
-		client: &http.Client{
-			Timeout:       3 * time.Second,
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		},
-	}, nil
+		client: newNetworkHTTPClient(),
+	}
+	session.number.Store(number)
+	return session, nil
+}
+
+// HandsetNumber returns the negotiated subscriber number, or the explicitly
+// requested number while a remote carrier handshake is pending.
+func (s *NetworkSession) HandsetNumber() string {
+	number, _ := s.number.Load().(string)
+	return number
+}
+
+func newNetworkHTTPClient() *http.Client {
+	return &http.Client{
+		Timeout:       3 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 }
 
 func (s *NetworkSession) open() (networkd.Grant, protocol.RankingExchange, bool) {
@@ -59,13 +74,14 @@ func (s *NetworkSession) open() (networkd.Grant, protocol.RankingExchange, bool)
 	}
 	grant, err := s.fetchHandset()
 	if err == nil {
-		s.exchange, err = NewRankingExchange(s.server, grant.SubscriberNumber())
+		s.exchange, err = newRankingExchange(s.server, grant.SubscriberNumber(), s.client)
 	}
 	if err != nil {
 		s.retryAfter = time.Now().Add(time.Second)
 		return networkd.Grant{}, nil, false
 	}
 	s.grant = grant
+	s.number.Store(grant.SubscriberNumber())
 	return grant, s.exchange, true
 }
 

@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
 
 	"github.com/mirusu400/aram-networkd/protocol"
 )
@@ -16,6 +15,10 @@ import (
 // ranking server. Only the configured origin is contacted. A virtual number
 // lets several instances of a game with the same built-in MIN play together.
 func NewRankingExchange(server, number string) (protocol.RankingExchange, error) {
+	return newRankingExchange(server, number, newNetworkHTTPClient())
+}
+
+func newRankingExchange(server, number string, client *http.Client) (protocol.RankingExchange, error) {
 	if server == "" {
 		return nil, nil
 	}
@@ -25,10 +28,6 @@ func NewRankingExchange(server, number string) (protocol.RankingExchange, error)
 	}
 	if number != "" && (len(number) > 12 || strings.Trim(number, "0123456789") != "") {
 		return nil, errors.New("ARAM_RANKING_NUMBER must contain 1 to 12 digits")
-	}
-	client := &http.Client{
-		Timeout:       3 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	return func(method, rawURL string, body []byte) (int32, []byte) {
 		if !protocol.IsLocalHTTPURL(rawURL) {

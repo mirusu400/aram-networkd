@@ -13,10 +13,14 @@ import (
 	"time"
 
 	"github.com/mirusu400/aram-networkd"
+	"github.com/mirusu400/aram-networkd/internal/filelock"
 )
 
 // New opens the ranking and SMS databases for one virtual network.
 func New(database, defaultNumber string) (http.Handler, error) {
+	if filelock.Supported {
+		return NewShared(database, defaultNumber)
+	}
 	profile, err := networkd.NewGrant(defaultNumber)
 	if err != nil {
 		return nil, err
@@ -29,6 +33,10 @@ func New(database, defaultNumber string) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
+	return handler(profile, rankings, sms), nil
+}
+
+func handler(profile networkd.Grant, rankings, sms http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.EscapedPath() {
 		case "/v1/sms/send", "/v1/sms/peek", "/v1/sms/ack":
@@ -42,6 +50,14 @@ func New(database, defaultNumber string) (http.Handler, error) {
 			return
 		case "/v1/handset":
 		default:
+			if len(r.RequestURI) > 8192 {
+				http.Error(w, "URI too long", http.StatusRequestURITooLong)
+				return
+			}
+			if _, ok := rankingURL(r); !ok {
+				http.NotFound(w, r)
+				return
+			}
 			rankings.ServeHTTP(w, r)
 			return
 		}
@@ -70,7 +86,7 @@ func New(database, defaultNumber string) (http.Handler, error) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Type", "text/plain; charset=us-ascii")
 		_, _ = io.WriteString(w, handset.SubscriberNumber())
-	}), nil
+	})
 }
 
 // Run is shared by aram-networkd and the original aram-rankd command.

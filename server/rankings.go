@@ -60,17 +60,22 @@ func openRankingServer(path string) (*rankingServer, error) {
 	return s, nil
 }
 
-func (s *rankingServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if len(r.RequestURI) > 8192 {
-		http.Error(w, "URI too long", http.StatusRequestURITooLong)
-		return
-	}
+func rankingURL(r *http.Request) (string, bool) {
 	dest, ok := strings.CutPrefix(r.URL.EscapedPath(), "/v1/")
 	rawURL := "http://" + dest
 	if r.URL.RawQuery != "" {
 		rawURL += "?" + r.URL.RawQuery
 	}
-	if !ok || !shared.IsLocalHTTPURL(rawURL) {
+	return rawURL, ok && shared.IsLocalHTTPURL(rawURL)
+}
+
+func (s *rankingServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if len(r.RequestURI) > 8192 {
+		http.Error(w, "URI too long", http.StatusRequestURITooLong)
+		return
+	}
+	rawURL, ok := rankingURL(r)
+	if !ok {
 		http.NotFound(w, r)
 		return
 	}
