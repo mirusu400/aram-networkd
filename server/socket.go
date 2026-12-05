@@ -14,7 +14,7 @@ const maxSocketBytes = 8 << 20
 
 // /v1/socket transports complete legacy frames. Wallet-aware clients identify
 // a virtual handset and supply an idempotent checkout ID for KOIN purchases.
-func serveSocket(w http.ResponseWriter, r *http.Request, wallet *koinStore) {
+func serveSocket(w http.ResponseWriter, r *http.Request, wallet *koinStore, janggi *janggiStore) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
 		http.Error(w, "use POST", http.StatusMethodNotAllowed)
@@ -42,7 +42,11 @@ func serveSocket(w http.ResponseWriter, r *http.Request, wallet *koinStore) {
 		http.Error(w, "unknown server-side socket service", http.StatusNotFound)
 		return
 	}
-	frame, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxSocketBytes))
+	bodyLimit := int64(maxSocketBytes)
+	if kind == "janggi" {
+		bodyLimit = protocol.JanggiPacketLimit
+	}
+	frame, err := io.ReadAll(http.MaxBytesReader(w, r.Body, bodyLimit))
 	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
@@ -50,6 +54,23 @@ func serveSocket(w http.ResponseWriter, r *http.Request, wallet *koinStore) {
 		} else {
 			http.Error(w, "could not read socket request", http.StatusBadRequest)
 		}
+		return
+	}
+	if kind == "janggi" && janggi != nil {
+		limit := uint64(maxSocketBytes)
+		if value := r.Header.Get("X-Aram-Reply-Limit"); value != "" {
+			limit, err = strconv.ParseUint(value, 10, 64)
+			if err != nil {
+				http.Error(w, "invalid reply limit", http.StatusBadRequest)
+				return
+			}
+		}
+		reply, status := janggi.exchange(r.Header.Get("X-Aram-Handset"), frame, limit)
+		if status != http.StatusOK {
+			http.Error(w, "could not complete Janggi datagram", status)
+			return
+		}
+		writeSocketReply(w, reply)
 		return
 	}
 	if len(frame) == 0 {
@@ -79,8 +100,12 @@ func serveSocket(w http.ResponseWriter, r *http.Request, wallet *koinStore) {
 		w.Header().Set("X-Aram-Checkout", checkout)
 		result.Response = reply
 	}
+	writeSocketReply(w, result.Response)
+}
+
+func writeSocketReply(w http.ResponseWriter, reply []byte) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Length", strconv.Itoa(len(result.Response)))
-	_, _ = w.Write(result.Response)
+	w.Header().Set("Content-Length", strconv.Itoa(len(reply)))
+	_, _ = w.Write(reply)
 }

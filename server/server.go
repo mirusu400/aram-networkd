@@ -10,13 +10,15 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"time"
 
 	"github.com/mirusu400/aram-networkd"
 	"github.com/mirusu400/aram-networkd/internal/filelock"
+	"github.com/mirusu400/aram-networkd/protocol"
 )
 
-// New opens the ranking, SMS and KOIN databases for one virtual network.
+// New opens the shared services for one virtual handset network.
 func New(database, defaultNumber string) (http.Handler, error) {
 	if filelock.Supported {
 		return NewShared(database, defaultNumber)
@@ -37,10 +39,14 @@ func New(database, defaultNumber string) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	return handler(profile, rankings, sms, koin), nil
+	janggi, err := openJanggiStore(database + ".janggi.json")
+	if err != nil {
+		return nil, err
+	}
+	return handler(profile, rankings, sms, koin, janggi), nil
 }
 
-func handler(profile networkd.Grant, rankings, sms, koin http.Handler) http.Handler {
+func handler(profile networkd.Grant, rankings, sms, koin, janggi http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.EscapedPath() {
 		case "/v1/sms/send", "/v1/sms/peek", "/v1/sms/ack":
@@ -50,10 +56,18 @@ func handler(profile networkd.Grant, rankings, sms, koin http.Handler) http.Hand
 			serveCarrier(w, r)
 			return
 		case "/v1/socket":
-			if r.Header.Get("X-Aram-Handset") != "" {
+			if len(r.URL.RawQuery) > 256 {
+				http.Error(w, "socket query too long", http.StatusBadRequest)
+				return
+			}
+			q := r.URL.Query()
+			port, _ := strconv.ParseUint(q.Get("port"), 10, 16)
+			if protocol.SocketEndpoint(q.Get("host"), uint16(port)) == "janggi" {
+				janggi.ServeHTTP(w, r)
+			} else if r.Header.Get("X-Aram-Handset") != "" {
 				koin.ServeHTTP(w, r)
 			} else {
-				serveSocket(w, r, nil)
+				serveSocket(w, r, nil, nil)
 			}
 			return
 		case "/v1/handset":

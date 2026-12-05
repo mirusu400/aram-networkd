@@ -177,7 +177,7 @@ func (s *NetworkSession) postWithHeaders(path string, query url.Values, payload 
 func (s *NetworkSession) Socket(host string, port uint16, prior uint64, frame []byte, maxReply uint64) ([]byte, error) {
 	const limit = 8 << 20
 	kind := protocol.SocketEndpoint(host, port)
-	if kind == "" || kind == "funter" || len(frame) == 0 || len(frame) > limit {
+	if kind == "" || kind == "funter" || (len(frame) == 0 && kind != "janggi") || len(frame) > limit {
 		return nil, fmt.Errorf("unsupported virtual socket request")
 	}
 	query := url.Values{
@@ -191,6 +191,11 @@ func (s *NetworkSession) Socket(host string, port uint16, prior uint64, frame []
 	}
 	var headers http.Header
 	var op protocol.KOINRequest
+	if kind == "janggi" {
+		headers = make(http.Header)
+		headers.Set("X-Aram-Handset", grant.SubscriberNumber())
+		headers.Set("X-Aram-Reply-Limit", strconv.FormatUint(maxReply, 10))
+	}
 	if kind == "gpang-billing" && prior == 0 {
 		var err error
 		var partial bool
@@ -224,7 +229,7 @@ func (s *NetworkSession) Socket(host string, port uint16, prior uint64, frame []
 	if err != nil {
 		return nil, err
 	}
-	if len(reply) == 0 || uint64(len(reply)) > limitReply {
+	if (len(reply) == 0 && kind != "janggi") || uint64(len(reply)) > limitReply {
 		return nil, fmt.Errorf("invalid virtual socket response length %d", len(reply))
 	}
 	if op.Product != "" && !op.Purchase {

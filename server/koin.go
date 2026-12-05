@@ -69,7 +69,7 @@ func openKOINStore(path string) (*koinStore, error) {
 	return s, nil
 }
 
-func (s *koinStore) ServeHTTP(w http.ResponseWriter, r *http.Request) { serveSocket(w, r, s) }
+func (s *koinStore) ServeHTTP(w http.ResponseWriter, r *http.Request) { serveSocket(w, r, s, nil) }
 
 func (s *koinStore) exchange(op protocol.KOINRequest, number, id string) (reply []byte, checkoutID string, status int) {
 	if _, err := networkd.NewGrant(number); err != nil || (id != "" && !protocol.ValidRequestID(id)) {

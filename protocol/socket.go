@@ -17,6 +17,9 @@ var (
 
 // SocketEndpoint identifies TCP destinations with virtual service models.
 func SocketEndpoint(host string, port uint16) string {
+	if port == 2000 && isJanggiHost(host) {
+		return "janggi"
+	}
 	switch host {
 	case "222.237.78.175":
 		switch port {

@@ -46,7 +46,11 @@ func NewShared(database, defaultNumber string) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	return handler(profile, rankings, sms, koin), nil
+	janggi, err := openSharedStore(ctx, database+".janggi.json", openJanggiStore)
+	if err != nil {
+		return nil, err
+	}
+	return handler(profile, rankings, sms, koin, janggi), nil
 }
 
 func openSharedStore[T http.Handler](ctx context.Context, path string, open func(string) (T, error)) (http.Handler, error) {
