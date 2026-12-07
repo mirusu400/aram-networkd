@@ -56,7 +56,9 @@ func (s *janggiStore) load() error {
 }
 
 func (s *janggiStore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	serveSocket(w, r, nil, s)
+	serveSocket(w, r, nil, func(_ string, number string, frame []byte, limit uint64) ([]byte, int) {
+		return s.exchange(number, frame, limit)
+	})
 }
 
 func (s *janggiStore) exchange(number string, frame []byte, limit uint64) ([]byte, int) {

@@ -24,15 +24,6 @@ func isJanggiHost(name string) bool {
 	return strings.EqualFold(strings.TrimSuffix(name, "."), "mojess.com")
 }
 
-// BREWVirtualHost resolves the supported carrier services into the local
-// emulated handset address space. It never consults the host resolver.
-func BREWVirtualHost(name string) ([4]byte, bool) {
-	if isJanggiHost(name) {
-		return [4]byte{192, 0, 2, 1}, true
-	}
-	return [4]byte{}, false
-}
-
 func ParseJanggi(packet []byte) (JanggiRequest, error) {
 	if len(packet) < 4 || len(packet) > JanggiPacketLimit || packet[0] != 'M' {
 		return JanggiRequest{}, ErrInvalidFrame

@@ -19,11 +19,13 @@ Set `ARAM_NETWORK_SERVER=http://127.0.0.1:17840` when launching the emulator. Gi
 | Service | Game-facing behavior |
 | --- | --- |
 | Handset identity | The emulator negotiates a virtual phone number with the daemon and delivers LGT Raptor callbacks on the guest frame clock. |
-| Rankings | Welusia and Priston Tale use their original game requests. A single daemon shares and persists the board across emulator sessions. |
+| Rankings | Welusia and Priston Tale use their original game requests. 검정고무신 청소시간 opens its three difficulty boards in ARAM's handset browser. KTF KartRider Racing, Ragnarok Thief and Kafra Quest report and retrieve scores over BREW datagrams. The server keeps personal bests across restarts. |
+| Nurse Tycoon 2 | LGT Raptor handsets can top up virtual 꽁 and send it to another handset. The game keeps its balance and the server stores undelivered gifts and delivery receipts in `<ranking-db>.nurse.json`. |
 | Virtual SMS | Explicit send and receive actions exchange raw guest message bytes between two virtual numbers. The mailbox survives daemon restarts. |
 | Carrier messages | `POST /v1/carrier` returns the modeled LGT WIPI carrier response. |
 | Game sockets | `POST /v1/socket` handles KTF GPANG authentication, virtual purchases, and the DragonEyes and Snowboard exchanges. KTF Demon Hunter keeps a separate KOIN balance for each virtual handset. |
 | KTF BREW Jinjja Janggi | Two handsets can read the bulletin, enter a shared room, pick their formations, and play a match. The lobby and leaderboard show player records. |
+| KTF BREW Heroes Lore | The game signs in with its virtual handset number and opens the network warehouse. Gold balances, deposited items and their warehouse IDs persist in `<ranking-db>.hero.json`. |
 | Local content | Funter file responses use the handset's own files. The file contents stay in the emulator. |
 
 The root Go package provides the embedded LGT carrier backend. The `protocol` package owns game request parsing and responses. The `server` package hosts the HTTP daemon. The `client` package negotiates identities, exchanges requests, and routes explicitly mapped HTTP origins or TCP destinations to a replacement server. The `desktop` package reserves a local handset number and coordinates shared on-disk stores across native app processes.

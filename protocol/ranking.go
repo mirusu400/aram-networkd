@@ -35,8 +35,12 @@ func ValidRankingEntries(entries []RankingEntry) bool {
 			return false
 		}
 		switch entry.Board {
-		case welusiaBoard:
+		case welusiaBoard, "clean/easy", "clean/middle", "clean/hard":
 			if !validPhone(entry.Player) || entry.Experience != 0 {
+				return false
+			}
+		case KartRanking, ThiefRanking, KafraRanking:
+			if !validPhone(entry.Player) || entry.Score > 0x7fffffff || entry.Experience > 0x7fffffff || (entry.Board != KafraRanking && entry.Experience != 0) {
 				return false
 			}
 		case pristonBoard:
@@ -65,6 +69,8 @@ const (
 	welusiaUpdate
 	welusiaView
 	pristonReport
+	cleanUpdate
+	cleanView
 )
 
 func matchRankingEndpoint(u *url.URL) rankingEndpoint {
@@ -73,6 +79,16 @@ func matchRankingEndpoint(u *url.URL) rankingEndpoint {
 		return noRanking
 	}
 	switch strings.ToLower(u.Hostname()) {
+	case "www.game4263.com":
+		if u.Query().Get("gameid") != "clean" {
+			return noRanking
+		}
+		switch u.EscapedPath() {
+		case "/wap/ranking/score.php":
+			return cleanUpdate
+		case "/wap/ranking/score_show.php":
+			return cleanView
+		}
 	case "wrs.welus.com":
 		switch u.EscapedPath() {
 		case "/game/updaterank.asp":
@@ -104,9 +120,12 @@ func ResolveRankingRequest(entries []RankingEntry, method, rawURL string, payloa
 	endpoint := matchRankingEndpoint(u)
 	var body string
 	var code int32
-	if endpoint == pristonReport {
+	switch endpoint {
+	case cleanUpdate, cleanView:
+		return cleanRanking(entries, method, u, endpoint)
+	case pristonReport:
 		entries, body, code = pristonRanking(entries, method, u)
-	} else {
+	default:
 		entries, body, code = welusiaRanking(entries, method, payload, endpoint)
 		// The SKT POST stream reader consumes an HTTP header inside the
 		// response payload and decodes the bytes after its blank line.
@@ -144,6 +163,17 @@ func recordBest(entries []RankingEntry, entry RankingEntry) ([]RankingEntry, boo
 	return slices.Insert(slices.Clone(entries), i, entry), true
 }
 
+func boardRows(entries []RankingEntry, board string) []RankingEntry {
+	var rows []RankingEntry
+	for _, row := range entries {
+		if row.Board == board {
+			rows = append(rows, row)
+		}
+	}
+	sort.SliceStable(rows, func(i, j int) bool { return betterRecord(rows[i], rows[j]) })
+	return rows
+}
+
 func numericField(form url.Values, name string) (int64, bool) {
 	value, err := strconv.ParseInt(form.Get(name), 10, 64)
 	return value, err == nil && value >= 0
@@ -176,13 +206,7 @@ func welusiaRanking(entries []RankingEntry, method string, payload []byte, endpo
 	if !ok || count == 0 {
 		return entries, "1", 400
 	}
-	var board []RankingEntry
-	for _, row := range entries {
-		if row.Board == welusiaBoard {
-			board = append(board, row)
-		}
-	}
-	sort.SliceStable(board, func(i, j int) bool { return betterRecord(board[i], board[j]) })
+	board := boardRows(entries, welusiaBoard)
 	limit := min(count, int64(len(board)))
 	var body strings.Builder
 	fmt.Fprintf(&body, "0|%d", limit)

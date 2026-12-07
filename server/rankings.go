@@ -70,6 +70,10 @@ func rankingURL(r *http.Request) (string, bool) {
 }
 
 func (s *rankingServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.EscapedPath() == "/v1/socket" {
+		serveSocket(w, r, nil, s.brewExchange)
+		return
+	}
 	if len(r.RequestURI) > 8192 {
 		http.Error(w, "URI too long", http.StatusRequestURITooLong)
 		return
@@ -102,6 +106,9 @@ func (s *rankingServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/plain")
+	if shared.IsRankingPageURL(rawURL) {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	}
 	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	w.WriteHeader(int(status))
 	_, _ = w.Write(body)

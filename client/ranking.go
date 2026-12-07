@@ -61,6 +61,10 @@ func newRankingExchange(server, number string, client *http.Client) (protocol.Ra
 					query.Set("p_num", number)
 					dest.RawQuery = query.Encode()
 				}
+				if protocol.IsRankingPageURL(rawURL) && len(query["phone"]) == 1 {
+					query.Set("phone", number)
+					dest.RawQuery = query.Encode()
+				}
 			}
 		}
 		req, err := http.NewRequest(method, dest.String(), bytes.NewReader(body))

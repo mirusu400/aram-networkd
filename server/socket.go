@@ -12,9 +12,11 @@ import (
 
 const maxSocketBytes = 8 << 20
 
+type socketOperation func(kind, number string, frame []byte, limit uint64) ([]byte, int)
+
 // /v1/socket transports complete legacy frames. Wallet-aware clients identify
 // a virtual handset and supply an idempotent checkout ID for KOIN purchases.
-func serveSocket(w http.ResponseWriter, r *http.Request, wallet *koinStore, janggi *janggiStore) {
+func serveSocket(w http.ResponseWriter, r *http.Request, wallet *koinStore, exchange socketOperation) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
 		http.Error(w, "use POST", http.StatusMethodNotAllowed)
@@ -43,6 +45,9 @@ func serveSocket(w http.ResponseWriter, r *http.Request, wallet *koinStore, jang
 		return
 	}
 	bodyLimit := int64(maxSocketBytes)
+	if exchange != nil {
+		bodyLimit = maxRequestBody
+	}
 	if kind == "janggi" {
 		bodyLimit = protocol.JanggiPacketLimit
 	}
@@ -56,7 +61,7 @@ func serveSocket(w http.ResponseWriter, r *http.Request, wallet *koinStore, jang
 		}
 		return
 	}
-	if kind == "janggi" && janggi != nil {
+	if exchange != nil {
 		limit := uint64(maxSocketBytes)
 		if value := r.Header.Get("X-Aram-Reply-Limit"); value != "" {
 			limit, err = strconv.ParseUint(value, 10, 64)
@@ -65,9 +70,9 @@ func serveSocket(w http.ResponseWriter, r *http.Request, wallet *koinStore, jang
 				return
 			}
 		}
-		reply, status := janggi.exchange(r.Header.Get("X-Aram-Handset"), frame, limit)
+		reply, status := exchange(kind, r.Header.Get("X-Aram-Handset"), frame, limit)
 		if status != http.StatusOK {
-			http.Error(w, "could not complete Janggi datagram", status)
+			http.Error(w, "could not complete game datagram", status)
 			return
 		}
 		writeSocketReply(w, reply)

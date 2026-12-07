@@ -15,14 +15,29 @@ var (
 	ErrQuota        = errors.New("local socket byte quota exceeded")
 )
 
-// SocketEndpoint identifies TCP destinations with virtual service models.
+func validHandsetNumber(number string) bool {
+	return len(number) > 0 && len(number) <= 12 && strings.Trim(number, "0123456789") == ""
+}
+
+// SocketEndpoint identifies guest destinations with virtual service models.
 func SocketEndpoint(host string, port uint16) string {
+	if rank := BREWRankingService(host, port); rank != "" {
+		return rank
+	}
 	if port == 2000 && isJanggiHost(host) {
 		return "janggi"
 	}
 	switch host {
+	case "211.239.150.135":
+		if port == 8080 {
+			return HeroService
+		}
 	case "222.237.78.175":
 		switch port {
+		case 40250:
+			return NurseGifts
+		case 10030:
+			return NurseBilling
 		case 40240:
 			return "gpang-auth"
 		case 10020:
@@ -81,6 +96,27 @@ func ExchangeSocket(host string, port uint16, priorConsumed uint64, selectedFile
 		var reply []byte
 		consumed := len(input)
 		switch kind {
+		case NurseGifts, NurseBilling:
+			op, count, err := ParseNurse(kind, input)
+			if err != nil {
+				return SocketResult{}, err
+			}
+			if count == 0 {
+				return result, nil
+			}
+			if count != len(input) || priorConsumed != 0 {
+				return SocketResult{}, ErrInvalidFrame
+			}
+			consumed = count
+			switch {
+			case kind == NurseBilling:
+				reply = NurseChargeReply()
+			case op.To == "":
+				reply = NurseGiftReply("", 0)
+			default:
+				// A standalone core has no other handset to receive a gift.
+				reply = nurseFrame("SG\tE")
+			}
 		case "gpang-billing":
 			// The game opens a fresh connection for each purchase operation.
 			if priorConsumed == 0 && result.Consumed == 0 {

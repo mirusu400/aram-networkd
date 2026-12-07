@@ -43,10 +43,18 @@ func New(database, defaultNumber string) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	return handler(profile, rankings, sms, koin, janggi), nil
+	hero, err := openHeroStore(database + ".hero.json")
+	if err != nil {
+		return nil, err
+	}
+	nurse, err := openNurseStore(database + ".nurse.json")
+	if err != nil {
+		return nil, err
+	}
+	return handler(profile, rankings, sms, koin, janggi, hero, nurse), nil
 }
 
-func handler(profile networkd.Grant, rankings, sms, koin, janggi http.Handler) http.Handler {
+func handler(profile networkd.Grant, rankings, sms, koin, janggi, hero, nurse http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.EscapedPath() {
 		case "/v1/sms/send", "/v1/sms/peek", "/v1/sms/ack":
@@ -62,12 +70,21 @@ func handler(profile networkd.Grant, rankings, sms, koin, janggi http.Handler) h
 			}
 			q := r.URL.Query()
 			port, _ := strconv.ParseUint(q.Get("port"), 10, 16)
-			if protocol.SocketEndpoint(q.Get("host"), uint16(port)) == "janggi" {
+			switch protocol.SocketEndpoint(q.Get("host"), uint16(port)) {
+			case protocol.NurseGifts:
+				nurse.ServeHTTP(w, r)
+			case protocol.HeroService:
+				hero.ServeHTTP(w, r)
+			case protocol.KartRanking, protocol.KafraRanking, protocol.ThiefRanking:
+				rankings.ServeHTTP(w, r)
+			case "janggi":
 				janggi.ServeHTTP(w, r)
-			} else if r.Header.Get("X-Aram-Handset") != "" {
-				koin.ServeHTTP(w, r)
-			} else {
-				serveSocket(w, r, nil, nil)
+			default:
+				if r.Header.Get("X-Aram-Handset") != "" {
+					koin.ServeHTTP(w, r)
+				} else {
+					serveSocket(w, r, nil, nil)
+				}
 			}
 			return
 		case "/v1/handset":

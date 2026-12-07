@@ -2,6 +2,9 @@ package client
 
 import (
 	"bytes"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"net/http"
@@ -28,8 +31,17 @@ type NetworkSession struct {
 	exchange   protocol.RankingExchange
 	retryAfter time.Time
 
-	checkoutMu sync.Mutex
-	checkouts  map[string]string // most recent balance check for each of the seven GPANG KOIN products
+	checkoutMu     sync.Mutex
+	giftRetry      socketRetry
+	warehouseRetry socketRetry
+	checkouts      map[string]string // most recent balance check for each of the seven GPANG KOIN products
+}
+
+// A lost reply may be retried independently for each service.
+type socketRetry struct {
+	mu    sync.Mutex
+	frame [32]byte
+	id    string
 }
 
 func NewNetworkSession(server, number string) (*NetworkSession, error) {
@@ -191,10 +203,29 @@ func (s *NetworkSession) Socket(host string, port uint16, prior uint64, frame []
 	}
 	var headers http.Header
 	var op protocol.KOINRequest
-	if kind == "janggi" {
+	if kind == "janggi" || kind == protocol.HeroService || kind == protocol.NurseGifts || protocol.BREWRankingService(host, port) != "" {
 		headers = make(http.Header)
 		headers.Set("X-Aram-Handset", grant.SubscriberNumber())
 		headers.Set("X-Aram-Reply-Limit", strconv.FormatUint(maxReply, 10))
+	}
+	var retry *socketRetry
+	var requestHeader string
+	switch {
+	case kind == protocol.NurseGifts:
+		retry, requestHeader = &s.giftRetry, "X-Aram-Gift-Request"
+	case kind == protocol.HeroService && protocol.HeroWarehouseMutation(frame):
+		retry, requestHeader = &s.warehouseRetry, "X-Aram-Warehouse-Request"
+	}
+	if retry != nil {
+		retry.mu.Lock()
+		defer retry.mu.Unlock()
+		hash := sha256.Sum256(frame)
+		if retry.id == "" || retry.frame != hash {
+			var id [16]byte
+			rand.Read(id[:])
+			retry.id, retry.frame = hex.EncodeToString(id[:]), hash
+		}
+		headers.Set(requestHeader, retry.id)
 	}
 	if kind == "gpang-billing" && prior == 0 {
 		var err error
@@ -229,7 +260,7 @@ func (s *NetworkSession) Socket(host string, port uint16, prior uint64, frame []
 	if err != nil {
 		return nil, err
 	}
-	if (len(reply) == 0 && kind != "janggi") || uint64(len(reply)) > limitReply {
+	if (len(reply) == 0 && kind != "janggi" && kind != protocol.KafraRanking) || uint64(len(reply)) > limitReply {
 		return nil, fmt.Errorf("invalid virtual socket response length %d", len(reply))
 	}
 	if op.Product != "" && !op.Purchase {
@@ -241,6 +272,9 @@ func (s *NetworkSession) Socket(host string, port uint16, prior uint64, frame []
 			s.checkouts = make(map[string]string)
 		}
 		s.checkouts[op.Product] = id
+	}
+	if retry != nil {
+		retry.id = ""
 	}
 	return reply, nil
 }

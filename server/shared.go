@@ -50,7 +50,15 @@ func NewShared(database, defaultNumber string) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	return handler(profile, rankings, sms, koin, janggi), nil
+	hero, err := openSharedStore(ctx, database+".hero.json", openHeroStore)
+	if err != nil {
+		return nil, err
+	}
+	nurse, err := openSharedStore(ctx, database+".nurse.json", openNurseStore)
+	if err != nil {
+		return nil, err
+	}
+	return handler(profile, rankings, sms, koin, janggi, hero, nurse), nil
 }
 
 func openSharedStore[T http.Handler](ctx context.Context, path string, open func(string) (T, error)) (http.Handler, error) {
